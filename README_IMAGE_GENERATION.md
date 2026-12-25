@@ -1,65 +1,30 @@
-# 图像生成功能升级说明
+# AI 模型调用说明
 
-## 修改概述
-已成功将图像生成功能从阿里云通义万相API升级为豆包(Doubao) API，并添加了人物形象参考功能。
+小程序通过 `miniprogram/services/api.js` 调用 `cloudfunctions/callAI`，由云函数访问火山方舟。密钥只配置在云端环境变量或本地 `.env`，不放入前端代码。
 
-## 主要修改内容
+## 对话模型
 
-### 1. API配置更新 (`miniprogram/config/api.js`)
-- 更新了图像生成API配置，使用豆包API
-- API密钥: `1d9596f7-ae01-4ca7-b35e-fb7d1e9e2f8b`
-- 模型: `doubao-seedream-4-0-250828`
-- 端点: `/api/v3/images/generations`
+- 接口：`https://ark.cn-beijing.volces.com/api/v3/responses`
+- 默认模型：`deepseek-v4-1-flash-economy-261017`
+- 联网搜索：`tools: [{ "type": "web_search", "max_keyword": 3 }]`
+- 使用 `input` 传入消息；用户消息使用 `input_text`，助手历史消息使用 `output_text`。
+- 目前使用 `stream: false`，适配现有 `wx.cloud.callFunction` 等待完整结果的调用方式。调用示例中的 `stream: true` 需要额外实现流式传输和前端增量展示。
+- 云函数从 `output` 中提取所有 `message` 的 `output_text`，跳过推理和搜索调用项，并转换成页面使用的 `choices[0].message.content`。
 
-### 2. API服务更新 (`miniprogram/services/api.js`)
-- 重写了 `generateImage` 方法以适配豆包API格式
-- 支持传入参考图像 (`referenceImage` 参数)
-- 使用豆包API的请求格式和响应解析
+## 图像模型
 
-### 3. 聊天页面功能增强 (`miniprogram/pages/counseling/conversation/chat/index.js`)
-- 修改 `generateContextualImage` 函数，添加咨询师头像作为参考图像
-- 更新 `buildImagePrompt` 函数，在所有提示词前加入"参考提供的人物形象"
-- 优化图像生成参数，使用2K分辨率
+- 接口：`https://ark.cn-beijing.volces.com/api/v3/images/generations`
+- 默认模型：`doubao-seedream-5-0-260128`
+- 默认参数：`size: "2K"`、`response_format: "url"`、`stream: false`、`watermark: true`、`sequential_image_generation: "disabled"`。
+- 支持参考图像：传入 `options.referenceImage`，云函数将其映射为接口的 `image` 字段。
+- 成功时返回 `{ success: true, imageUrl, message }`，继续适配现有角色陪聊页面。
 
-## 咨询师头像资源
-所有咨询师头像位于 `/assets/Counselor_Headshot/` 目录：
-- Dora: `doro.jpg`
-- 懒羊羊: `lan.png`
-- 灰太狼: `hui.jpg`
-- 熊大: `bear1.png`
-- 熊二: `bear2.png`
+## 配置与部署
 
-## 重要注意事项
+1. 本地开发时，将 `.env.example` 复制为 `.env` 并配置 `ARK_API_KEY`；需要独立生图密钥时配置 `ARK_IMAGE_API_KEY`，未配置时复用 `ARK_API_KEY`。
+2. 在微信云开发控制台为 `callAI` 配置上述环境变量。项目根目录的 `.env` 不会自动上传到云端。
+3. 重新上传并部署 `callAI`，选择“云端安装依赖”。
+4. 确认云端函数超时配置为 90 秒，与 `cloudfunctions/callAI/config.json` 一致；外部对话与生图请求的超时均为 60 秒。
+5. 在开发者工具中验证普通对话、需要联网的问题，以及角色陪聊中的配图功能。模型可用性和联网搜索权限以方舟账号实际开通情况为准。
 
-### 参考图像URL配置
-当前代码中的参考图像URL使用占位符：
-```javascript
-referenceImageUrl = `https://your-miniprogram-domain.com/miniprogram${counselorAvatar}`
-```
-
-**部署前需要修改为实际的域名或云存储URL**
-
-### 建议的解决方案
-1. **云存储方案**: 将咨询师头像上传到微信云存储，获取云存储URL
-2. **CDN方案**: 将头像上传到CDN，使用CDN URL
-3. **服务器方案**: 部署静态资源服务器，提供头像访问
-
-### 豆包API参数说明
-- `model`: "doubao-seedream-4-0-250828"
-- `prompt`: 图像生成提示词（已包含"参考提供的人物形象"）
-- `image`: 参考图像URL（咨询师头像）
-- `size`: "2K" (2048x2048)
-- `watermark`: true
-- `response_format`: "url"
-
-## 测试建议
-1. 确保API密钥有效
-2. 配置正确的参考图像URL
-3. 测试不同咨询师的图像生成效果
-4. 验证提示词是否正确包含"参考提供的人物形象"
-
-## 后续优化
-1. 实现参考图像的自动上传和URL管理
-2. 添加图像生成失败的重试机制
-3. 优化提示词生成算法
-4. 添加图像生成历史记录功能
+接口格式参考：[火山方舟快速入门](https://console.volcengine.com/ark/region%3Acn-beijing/docs/quick-start)、[联网搜索](https://docs.volcengine.com/docs/ark/web-search?lang=zh)。
