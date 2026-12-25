@@ -31,6 +31,7 @@ project.private.config.json
 .env
 .env.local
 .env.*.local
+miniprogram/config/local.js
 
 # 构建产物
 dist/

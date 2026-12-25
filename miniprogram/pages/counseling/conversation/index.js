@@ -3,37 +3,37 @@ Page({
    * 页面的初始数据
    */
   data: {
-    // 预设的咨询师/聊天伙伴列表
+    // 预设的咨询师/聊天伙伴列表（原创治愈IP家族）
     counselorList: [
       {
         id: 'dora',
-        name: 'Dora',
-        avatar: '/assets/Counselor_Headshot/doro.jpg',
-        description: '我是Dora，一个充满好奇心和正能量的探险家，愿意倾听你的任何故事。'
+        name: '小芒',
+        avatar: '/assets/ip/xiaomang.jpg',
+        description: '我是小芒，一只充满好奇心和正能量的小狐狸旅人，愿意倾听你的任何故事。'
       },
       {
         id: 'human_psychologist',
         name: '咨询师晨晨',
-        avatar: '/assets/Counselor_Headshot/human.jpg',
-        description: '专业的人类心理咨询师，为你提供温暖与专业的支持。'
+        avatar: '/assets/ip/chenchen.jpg',
+        description: '温柔耐心的心理咨询师晨晨，端着一杯热茶，为你提供温暖与专业的支持。'
       },
       {
         id: 'boonie_bear_xionger',
-        name: '熊二',
-        avatar: '/assets/Counselor_Headshot/bear2.png',
-        description: '俺虽然有点笨，但俺最会安慰人啦！'
+        name: '糯糯熊',
+        avatar: '/assets/ip/nuonuo.jpg',
+        description: '抱着云朵抱枕的糯糯熊，虽然有点呆萌，但最会温柔地安慰你啦！'
       },
       {
         id: 'lazy_goat',
-        name: '懒羊羊',
-        avatar: '/assets/Counselor_Headshot/lan.jpg',
-        description: '虽然我平时很懒，但听你倾诉，我总是有时间的。'
+        name: '小暖',
+        avatar: '/assets/ip/xiaonuan.jpg',
+        description: '头顶小绿芽的奶油白云朵羊小暖，听你倾诉，我总是有时间的。'
       },
       {
         id: 'boonie_bear_xiongda',
-        name: '熊大',
-        avatar: '/assets/Counselor_Headshot/bear1.png',
-        description: '作为森林的守护者，我沉着冷静，可以帮你理清思绪。'
+        name: '阿木',
+        avatar: '/assets/ip/amu.jpg',
+        description: '作为森林里最靠谱的守护熊阿木，我沉着冷静，可以帮你理清思绪。'
       },
       
     ]

@@ -421,63 +421,13 @@ Page({
       const imagePrompt = await this.buildImagePrompt(userMessage, aiResponse)
       console.log('图像生成提示词:', imagePrompt)
       
-      // 获取咨询师对应的云存储参考图像（通过 fileID 动态生成临时URL）
-      let referenceImageUrl = null
-      const counselorId = this.data.counselor.id
-      
-      try {
-        // 咨询师ID到云存储 fileID 的映射（fileID稳定不变）
-        const counselorFileIds = {
-          'dora': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/doro.jpg',
-          'lazy_goat': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/lan.jpg',
-          'grey_wolf': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/hui.jpg',
-          'boonie_bear_xiongda': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/bear1.png',
-          'boonie_bear_xionger': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/bear2.png'
-        }
-        const fileId = counselorFileIds[counselorId]
-        if (fileId && wx.cloud) {
-          await this.ensureCloudInit()
-          const tempUrl = await this.getTempFileUrl(fileId)
-          if (tempUrl) {
-            referenceImageUrl = this.sanitizeUrl(tempUrl)
-            console.log(`咨询师 ${counselorId} 的参考图像临时URL:`, referenceImageUrl)
-          } else {
-            console.warn(`未获取到咨询师 ${counselorId} 的临时URL，将不传入参考图像`)
-          }
-        } else {
-          console.warn(`未找到咨询师 ${counselorId} 的fileID或wx.cloud不可用，将不传入参考图像`)
-        }
-      } catch (e) {
-        console.warn('获取临时URL失败，将不传入参考图像:', e)
-      }
-
-      // 使用稳定的 fileID 在运行时获取临时URL，避免下载地址频繁变动
-      try {
-        const counselorFileIds = {
-          'dora': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/doro.jpg',
-          'lazy_goat': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/lan.jpg',
-          'grey_wolf': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/hui.jpg',
-          'boonie_bear_xiongda': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/bear1.png',
-          'boonie_bear_xionger': 'cloud://cloud1-1gjz5ckoe28a6c4a.636c-cloud1-1gjz5ckoe28a6c4a-1373873601/avatars/bear2.png'
-        }
-        const fileId = counselorFileIds[counselorId]
-        if (fileId && wx.cloud) {
-          await this.ensureCloudInit()
-          const tempUrl = await this.getTempFileUrl(fileId)
-          if (tempUrl) {
-            referenceImageUrl = tempUrl
-            console.log('通过fileID获取到的临时URL:', referenceImageUrl)
-          }
-        }
-      } catch (e) {
-        console.warn('根据fileID获取临时URL失败:', e)
-      }
-      
-      // 调用图像生成API（同步调用）
+      // 根据当前咨询师ID读取对应的本地原创IP参考图并转为 Base64（无需云存储或CDN）
+      const counselorStyle = this.getCounselorImageStyle(this.data.counselor.id)
+      const referenceImageData = this.getLocalReferenceImageData(counselorStyle.referenceImage)
       const generateResult = await apiService.generateImage(imagePrompt, {
         size: '2K',
         watermark: true,
-        referenceImage: referenceImageUrl
+        referenceImage: referenceImageData
       })
       
       if (generateResult.success && generateResult.imageUrl) {
@@ -510,6 +460,27 @@ Page({
     }
   },
 
+  // 读取小程序包内本地图片并转为 Base64 Data URL（用于参考图直传）
+  getLocalReferenceImageData(imagePath) {
+    try {
+      const fs = wx.getFileSystemManager()
+      const cleanPath = imagePath.replace(/^\//, '')
+      let base64 = ''
+      try {
+        base64 = fs.readFileSync(imagePath, 'base64')
+      } catch (e) {
+        base64 = fs.readFileSync(cleanPath, 'base64')
+      }
+      if (!base64) return null
+      const ext = cleanPath.toLowerCase().endsWith('.png') ? 'png' : 'jpeg'
+      console.log('已加载本地原创IP参考图:', cleanPath, '长度:', base64.length)
+      return `data:image/${ext};base64,${base64}`
+    } catch (e) {
+      console.warn('读取本地参考图失败，将不传入参考图:', e)
+      return null
+    }
+  },
+
   // 简单的URL清洗，去除尾部逗号/空白
   sanitizeUrl(url) {
     return (url || '').trim().replace(/[，,]\s*$/, '')
@@ -539,78 +510,80 @@ Page({
     }
   },
 
-  // 获取咨询师专属风格配置
+  // 获取咨询师专属原创治愈系IP风格与本地参考图配置
   getCounselorImageStyle(counselorId) {
     const styleConfigs = {
       'dora': {
-        characterDescription: '朵拉，动画片《爱探险的朵拉》中的主角，是一个勇敢好奇的小女孩探险家',
-        baseStyle: '充满活力的探险风格',
-        colorPalette: '明亮的橙色、黄色、绿色',
+        characterName: '小芒',
+        referenceImage: '/assets/ip/xiaomang.jpg',
+        characterDescription: '原创角色「小芒」，暖橙色毛茸茸小狐狸旅人，戴湖绿色带小绿叶的探险帽，系米白小围巾，背带小铜指南针挂件的明黄色斜挎包，圆圆黑豆眼，微笑挥手',
+        baseStyle: '充满活力的自然旅行绘本风格',
+        colorPalette: '明亮的橙色、暖黄色、湖绿色、翠绿色',
         atmosphere: '阳光明媚、积极向上、充满好奇',
-        scene: '热带丛林、探险场景、自然风光',
+        scene: '绿意盎然的林间小径、开阔山谷、自然风光',
         emotion: '友善、好奇、积极、充满正能量',
-        artStyle: '明亮欢快的卡通插画风格'
+        artStyle: '明亮欢快的原创水彩绘本插画风格'
       },
       'lazy_goat': {
-        characterDescription: '懒羊羊，动画片《喜羊羊与灰太狼》中的角色，是一只温和慵懒的小羊',
-        baseStyle: '温馨慵懒的田园风格、动画片《喜羊羊与灰太狼》',
-        colorPalette: '柔和的粉色、淡绿色、米白色、动画片《喜羊羊与灰太狼》懒羊羊',
-        atmosphere: '宁静舒适、温馨惬意、放松自在、动画片《喜羊羊与灰太狼》懒羊羊',
-        scene: '草原牧场、温馨小屋、午后阳光、动画片《喜羊羊与灰太狼》懒羊羊',
-        emotion: '温和、放松、治愈、安心、动画片《喜羊羊与灰太狼》懒羊羊',
-        artStyle: '温馨治愈的水彩画风格'
+        characterName: '小暖',
+        referenceImage: '/assets/ip/xiaonuan.jpg',
+        characterDescription: '原创角色「小暖」，奶油白毛茸茸圆滚滚的小云朵羊精灵，头顶嫩绿小芽，系淡紫色针织围巾，背暖黄色小斜挎包，温柔微笑',
+        baseStyle: '温馨慵懒的田园绘本风格',
+        colorPalette: '柔和的淡紫色、淡绿色、米白色、暖黄色',
+        atmosphere: '宁静舒适、温馨惬意、放松自在',
+        scene: '阳光草原、木屋窗台、午后微风与花朵',
+        emotion: '温和、放松、治愈、安心',
+        artStyle: '温馨治愈的水彩绘本风格'
       },
       'human_psychologist': {
-        characterDescription: '人类心理咨询师，受过专业训练，善于倾听与共情',
-        baseStyle: '温暖专业的心理咨询风格',
-        colorPalette: '柔和的蓝色、米白色、浅绿色',
+        characterName: '晨晨',
+        referenceImage: '/assets/ip/chenchen.jpg',
+        characterDescription: '原创角色「晨晨」，温柔亲切的年轻心理咨询师，暖棕色微卷短发，戴圆框细边眼镜，穿柔和鼠尾草绿针织开衫和米白高领毛衣，双手捧着浅黄色热茶杯，微笑治愈',
+        baseStyle: '温暖专业的治愈插画风格',
+        colorPalette: '柔和的鼠尾草绿、米白色、暖黄色、浅棕色',
         atmosphere: '宁静可靠、治愈、被理解',
-        scene: '心理咨询室、温馨办公空间、静谧角落',
+        scene: '洒满阳光的木质书房、绿植窗边、一杯热茶',
         emotion: '共情、支持、安慰、理性',
-        artStyle: '温柔克制的写实插画风格'
+        artStyle: '温柔克制的轻水彩插画风格'
       },
       'boonie_bear_xiongda': {
-        characterDescription: '熊大，动画片《熊出没》中的角色，卡通形象',
-        baseStyle: '憨厚可爱的温暖风格，卡通形象、动画片《熊出没》的熊大',
-        colorPalette: '暖黄色、浅棕色、粉橙色、动画片《熊出没》熊大',
-        atmosphere: '沉着冷静、可靠稳重、自然和谐、动画片《熊出没》熊大',
-        scene: '温馨小屋、森林、温暖的家、动画片《熊出没》熊大',
-        emotion: '沉稳、可靠、理性、守护、憨厚可爱、温暖、动画片《熊出没》熊大',
-        artStyle: '森林系漫画风格，卡通形象，可爱稳重、动画片《熊出没》熊大'
+        characterName: '阿木',
+        referenceImage: '/assets/ip/amu.jpg',
+        characterDescription: '原创角色「阿木」，沉稳可靠的可可棕色大熊，米白色口鼻和掌心，系墨绿色与米白色格纹针织围巾，围巾上别着木质树叶徽章，温柔踏实的眼神和微笑',
+        baseStyle: '憨厚可爱的森林绘本风格',
+        colorPalette: '可可棕色、墨绿色、米白色、暖黄色',
+        atmosphere: '沉着冷静、可靠稳重、自然和谐',
+        scene: '温馨森林木屋、秋日林地、温暖壁炉边',
+        emotion: '沉稳、可靠、守护、温暖',
+        artStyle: '温柔的森林系水彩绘本风格'
       },
       'boonie_bear_xionger': {
-        characterDescription: '熊二，动画片《熊出没》中的角色，卡通形象，可爱温暖',
-        baseStyle: '憨厚可爱的温暖风格，动画片《熊出没》中的卡通形象、熊二',
-        colorPalette: '暖黄色、浅棕色、粉橙色、动画片《熊出没》、熊二',
-        atmosphere: '温暖可爱、憨厚朴实、充满爱心、动画片《熊出没》、熊二',
-        scene: '温馨小屋、花园、温暖的家、动画片《熊出没》中的场景、熊二',
-        emotion: '憨厚、可爱、温暖、安慰、动画片《熊出没》、熊二',
-        artStyle: '温暖可爱的卡通风格，动画片《熊出没》风格熊二'
+        characterName: '糯糯熊',
+        referenceImage: '/assets/ip/nuonuo.jpg',
+        characterDescription: '原创角色「糯糯熊」，圆滚滚软乎乎的蜂蜜米色小熊，毛茸茸圆耳朵，米白肚皮，系珊瑚粉色针织小领结，怀抱浅黄色云朵形状小抱枕，憨厚甜美微笑',
+        baseStyle: '温暖可爱的田园绘本风格',
+        colorPalette: '蜂蜜米色、珊瑚粉色、浅黄色、暖白色',
+        atmosphere: '温暖可爱、朴实治愈、充满善意',
+        scene: '阳光花园、温馨木屋门口、开满小花的草地',
+        emotion: '憨厚、可爱、温暖、安慰',
+        artStyle: '温暖可爱的原创水彩绘本风格'
       }
     }
     
-    return styleConfigs[counselorId] || {
-      characterDescription: 'AI心理咨询师，专业的心理健康支持角色',
-      baseStyle: '温馨的心理咨询风格',
-      colorPalette: '柔和的蓝色、绿色、白色',
-      atmosphere: '宁静祥和、温馨治愈',
-      scene: '心理咨询室、温馨场景',
-      emotion: '温暖、支持、理解',
-      artStyle: '温馨治愈的插画风格'
-    }
+    return styleConfigs[counselorId] || styleConfigs['lazy_goat']
   },
 
   // 构建图像生成提示词
   async buildImagePrompt(userMessage, aiResponse) {
     try {
-      // 获取当前咨询师的风格配置
+      // 获取当前咨询师的原创风格配置
       const counselorStyle = this.getCounselorImageStyle(this.data.counselor.id)
       
-      // 使用AI来生成更好的图像提示词
-      const promptGenerationMessage = `请根据以下对话内容和咨询师角色特色，生成一个适合用于AI图像生成的提示词。
+      // 使用AI来生成更好的原创图像提示词
+      const promptGenerationMessage = `请根据以下对话内容和原创IP「${counselorStyle.characterName}」的风格特色，生成一个适合用于AI图像生成的提示词。
 
-咨询师角色信息：
-- 角色描述：${counselorStyle.characterDescription}
+原创IP与风格信息：
+- 主体形象：${counselorStyle.characterDescription}
 - 基础风格：${counselorStyle.baseStyle}
 - 色彩搭配：${counselorStyle.colorPalette}
 - 氛围营造：${counselorStyle.atmosphere}
@@ -623,10 +596,10 @@ Page({
 AI回复：${aiResponse}
 
 要求：
-1. 提示词应该具体、生动、富有视觉表现力
-2. 必须融入咨询师的角色身份和专属风格特色
-3. 结合对话内容的情感主题
-4. 在提示词开头加入"参考提供的人物形象"
+1. 提示词开头必须是"参考提供的人物形象，"
+2. 主角是上述原创角色「${counselorStyle.characterName}」，保持其外观特征
+3. 严禁出现任何现有动画片、漫画、电影或知名IP角色名称
+4. 结合对话内容的情感主题与上述色彩、氛围和场景特色，设计「${counselorStyle.characterName}」的动作和表情
 5. 提示词长度控制在120字以内
 6. 直接返回提示词，不要其他解释
 
@@ -641,18 +614,14 @@ AI回复：${aiResponse}
 
       if (response && response.choices && response.choices[0]) {
         const generatedPrompt = response.choices[0].message.content.trim()
-        // 确保提示词包含"参考提供的人物形象"
-        const finalPrompt = generatedPrompt.startsWith('参考提供的人物形象') 
-          ? generatedPrompt 
+        return generatedPrompt.startsWith('参考提供的人物形象')
+          ? generatedPrompt
           : `参考提供的人物形象，${generatedPrompt}`
-        return finalPrompt
       } else {
-        // 如果AI生成失败，使用基于咨询师风格的默认提示词
         return `参考提供的人物形象，${counselorStyle.characterDescription}，${counselorStyle.artStyle}，${counselorStyle.scene}，${counselorStyle.colorPalette}，${counselorStyle.atmosphere}，体现${userMessage.substring(0, 20)}的主题`
       }
     } catch (error) {
       console.error('构建图像提示词失败:', error)
-      // 返回基于咨询师风格的简单提示词
       const counselorStyle = this.getCounselorImageStyle(this.data.counselor.id)
       return `参考提供的人物形象，${counselorStyle.characterDescription}，${counselorStyle.artStyle}，${counselorStyle.atmosphere}，体现情感支持的主题`
     }

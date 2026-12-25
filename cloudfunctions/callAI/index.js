@@ -18,7 +18,9 @@ cloud.init({
 })
 
 // 从环境变量读取配置（优先使用云开发控制台配置的环境变量，本地开发回退到 .env）
-const ARK_API_KEY = process.env.ARK_API_KEY
+const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY
+const DEEPSEEK_BASE_URL = process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com'
+const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-chat'
 const ARK_IMAGE_API_KEY = process.env.ARK_IMAGE_API_KEY || process.env.ARK_API_KEY
 const ARK_BASE_URL = process.env.ARK_BASE_URL || 'https://ark.cn-beijing.volces.com'
 
@@ -38,9 +40,13 @@ exports.main = async (event, context) => {
     }
   } catch (error) {
     console.error('云函数执行错误：', error);
+    const apiError = error.response && error.response.data && error.response.data.error;
+    const errorMessage = apiError && apiError.message
+      ? `${apiError.code ? apiError.code + ': ' : ''}${apiError.message}`
+      : error.message;
     return {
       error: true,
-      message: error.message,
+      message: errorMessage,
       details: error.response ? {
         status: error.response.status,
         data: error.response.data
@@ -49,45 +55,7 @@ exports.main = async (event, context) => {
   }
 };
 
-// 将 messages 转为 responses API 的 input 格式
-function convertMessagesToInput(messages) {
-  return messages.map(msg => ({
-    type: 'message',
-    role: msg.role,
-    content: [{ type: msg.role === 'assistant' ? 'output_text' : 'input_text', text: msg.content }]
-  }));
-}
-
-// 将 responses API 返回转为 chat/completions 格式（前端已适配）
-function convertResponseToChatFormat(responseData) {
-  const content = responseData.output
-    .filter(output => output.type === 'message' && Array.isArray(output.content))
-    .flatMap(output => output.content)
-    .filter(item => item.type === 'output_text' && typeof item.text === 'string')
-    .map(item => item.text)
-    .join('');
-
-  if (!content.trim()) {
-    throw new Error('AI接口未返回有效的文本回复');
-  }
-
-  return {
-    id: responseData.id,
-    object: 'chat.completion',
-    created: Math.floor(Date.now() / 1000),
-    model: responseData.model,
-    choices: [{
-      index: 0,
-      message: {
-        role: 'assistant',
-        content: content
-      },
-      finish_reason: 'stop'
-    }]
-  };
-}
-
-// 处理对话请求
+// 处理对话请求（DeepSeek 官方 OpenAI 兼容接口）
 async function handleChat(event) {
   const { messages, system, model } = event;
 
@@ -95,43 +63,48 @@ async function handleChat(event) {
     throw new Error('messages参数无效');
   }
 
-  if (!ARK_API_KEY) {
-    throw new Error('ARK_API_KEY 未配置，请在云开发控制台或 .env 中设置');
+  if (!DEEPSEEK_API_KEY) {
+    throw new Error('DEEPSEEK_API_KEY 未配置，请在云开发控制台或 .env 中设置');
   }
 
-  const modelToUse = model || 'deepseek-v4-1-flash-economy-261017';
+  const modelToUse = model || DEEPSEEK_MODEL;
+
+  const requestMessages = [];
+  if (system) {
+    requestMessages.push({ role: 'system', content: system });
+  }
+  requestMessages.push(...messages);
 
   const requestData = {
     model: modelToUse,
-    stream: false,
-    tools: [{ type: 'web_search', max_keyword: 3 }],
-    input: convertMessagesToInput(messages)
+    messages: requestMessages,
+    stream: false
   };
 
-  if (system) {
-    requestData.instructions = system;
+  if (modelToUse !== 'deepseek-reasoner') {
+    requestData.temperature = 0.7;
   }
 
-  console.log('准备调用AI对话接口...');
+  console.log('准备调用 DeepSeek 对话接口，模型：', modelToUse);
 
   const response = await axios({
     method: 'POST',
-    url: `${ARK_BASE_URL}/api/v3/responses`,
+    url: `${DEEPSEEK_BASE_URL}/chat/completions`,
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${ARK_API_KEY}`
+      'Authorization': `Bearer ${DEEPSEEK_API_KEY}`
     },
     data: requestData,
     timeout: 60000
   });
 
-  console.log('AI对话接口调用成功，响应：', response.data);
+  console.log('DeepSeek 对话接口调用成功，响应：', response.data);
 
-  if (!response.data || !Array.isArray(response.data.output)) {
+  if (!response.data || !response.data.choices || !response.data.choices[0]) {
     throw new Error('AI接口返回数据格式错误');
   }
 
-  return convertResponseToChatFormat(response.data);
+  return response.data;
 }
 
 // 处理图像生成请求
@@ -147,14 +120,25 @@ async function handleGenerateImage(event) {
   }
 
   const requestData = {
-    model: options.model || 'doubao-seedream-5-0-260128',
+    model: options.model || process.env.ARK_IMAGE_MODEL || 'doubao-seedream-5-5-261028',
     prompt: prompt,
-    sequential_image_generation: 'disabled',
     response_format: 'url',
     size: options.size || '2K',
     stream: false,
     watermark: options.watermark !== false
   };
+
+  if (options.sequential_image_generation) {
+    requestData.sequential_image_generation = options.sequential_image_generation;
+  }
+
+  if (options.output_format) {
+    requestData.output_format = options.output_format;
+  }
+
+  if (options.background) {
+    requestData.background = options.background;
+  }
 
   if (options.referenceImage) {
     requestData.image = options.referenceImage;

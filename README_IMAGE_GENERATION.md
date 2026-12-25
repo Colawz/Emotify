@@ -14,8 +14,8 @@
 ## 图像模型
 
 - 接口：`https://ark.cn-beijing.volces.com/api/v3/images/generations`
-- 默认模型：`doubao-seedream-5-0-260128`
-- 默认参数：`size: "2K"`、`response_format: "url"`、`stream: false`、`watermark: true`、`sequential_image_generation: "disabled"`。
+- 默认模型：`doubao-seedream-5-5-261028`
+- 默认参数：`size: "2K"`、`response_format: "url"`、`stream: false`、`watermark: true`。
 - 支持参考图像：传入 `options.referenceImage`，云函数将其映射为接口的 `image` 字段。
 - 成功时返回 `{ success: true, imageUrl, message }`，继续适配现有角色陪聊页面。
 
