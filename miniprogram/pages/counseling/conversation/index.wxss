@@ -59,6 +59,18 @@
   align-items: center;
   justify-content: center;
   height: 400rpx;
+  position: relative;
+}
+
+.session-badge {
+  position: absolute;
+  top: 18rpx;
+  right: 18rpx;
+  padding: 4rpx 14rpx;
+  font-size: 20rpx;
+  color: #fff;
+  background-color: rgba(138, 50, 232, 0.85);
+  border-radius: 20rpx;
 }
 
 .counselor-card:active {

@@ -26,6 +26,7 @@
       data-counselor="{{item}}"
     >
       <image class="counselor-avatar" src="{{item.avatar}}" mode="aspectFill" />
+      <view wx:if="{{item.sessionCount > 0}}" class="session-badge">{{item.sessionCount}}个会话</view>
       <view class="counselor-name">{{item.name}}</view>
       <view class="counselor-desc">{{item.description}}</view>
     </view>

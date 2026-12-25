@@ -1,5 +1,6 @@
 const app = getApp()
 const apiService = require('../../../../services/api')
+const chatStorage = require('../../../../utils/chatStorage')
 
 Page({
   data: {
@@ -8,12 +9,16 @@ Page({
     inputValue: '',
     isLoading: false,
     scrollToMessage: '',
-    currentChatId: '', // 当前对话ID,
+    currentChatId: '', // 当前对话ID
+    currentChatTitle: '', // 当前对话标题
     counselor: {
       id: '1',
       name: 'AI咨询师',
       avatar: '/images/ai-avatar.png' // 默认头像
     },
+    // 本地多会话相关
+    sessions: [],
+    showSessionDrawer: false,
     // 图像生成相关
     imageGenerationEnabled: false, // 图像生成开关
     isGeneratingImage: false, // 图像生成中状态
@@ -24,23 +29,34 @@ Page({
   onLoad(options) {
     this.getUserInfo()
 
+    let counselor = this.data.counselor
     if (options.counselor) {
-      this.setData({
-        counselor: JSON.parse(options.counselor)
-      });
+      try {
+        counselor = JSON.parse(decodeURIComponent(options.counselor))
+      } catch (e) {
+        counselor = JSON.parse(options.counselor)
+      }
+      this.setData({ counselor })
     }
-    
-    // 如果有传入的对话ID，加载历史对话
-    if (options.chatId) {
-      this.loadChat(options.chatId)
+
+    const sessions = this.refreshSessions(counselor.id)
+
+    // 优先加载指定的 chatId；否则自动续聊该角色最近一次会话
+    const targetChatId = options.chatId
+      ? decodeURIComponent(options.chatId)
+      : (sessions.length > 0 ? sessions[0].id : '')
+
+    if (targetChatId) {
+      this.loadChat(targetChatId)
     } else {
       this.initMessages()
     }
   },
 
   onShow() {
-    // 页面显示时的处理逻辑
-    console.log('AI助手聊天页面显示');
+    if (this.data.counselor && this.data.counselor.id) {
+      this.refreshSessions(this.data.counselor.id)
+    }
   },
 
   onNavigateBack() {
@@ -55,266 +71,192 @@ Page({
     }
   },
 
-  // 初始化消息
+  // 刷新当前角色的本地会话列表
+  refreshSessions(counselorId) {
+    const id = counselorId || (this.data.counselor && this.data.counselor.id)
+    const rawSessions = chatStorage.getSessions(id)
+    const sessions = rawSessions.map(chatStorage.decorateSession)
+    this.setData({ sessions })
+    return sessions
+  },
+
+  // 初始化新对话
   initMessages() {
     this.setData({
-      messages: [], // 不添加任何初始消息，保持数组为空
-      currentChatId: ''
+      messages: [],
+      currentChatId: '',
+      currentChatTitle: '',
+      latestImageUrl: '',
+      scrollToMessage: ''
     })
   },
 
-  // 加载历史对话
-  async loadChat(chatId) {
+  // 从本地存储加载指定历史对话
+  loadChat(chatId) {
     if (!chatId) {
-      console.error('加载对话失败: chatId 为空');
-      wx.showToast({
-        title: '无效的对话ID',
-        icon: 'error'
-      });
-      return;
+      this.initMessages()
+      return
     }
-    
-    console.log('开始加载历史对话，chatId:', chatId);
-    
-    // 显示加载中提示
-    wx.showLoading({
-      title: '加载对话中...',
-    });
-    
-    try {
-      const db = wx.cloud.database()
-      const userInfo = wx.getStorageSync('userInfo') || {}
-      const openid = userInfo.openid || ''
-      
-      // 优先从云数据库加载
-      const cloudResult = await db.collection('History').where({
-        id: chatId,
-        openid: openid
-      }).get()
-      
-      let chat = null
-      
-      if (cloudResult.data && cloudResult.data.length > 0) {
-        console.log('从云数据库加载对话成功');
-        chat = cloudResult.data[0]
-      } else {
-        console.log('云数据库中未找到对话，尝试从本地加载');
-        // 从本地存储加载
-        const chats = wx.getStorageSync('chats') || {};
-        chat = chats[chatId];
-      }
-      
-      if (chat && chat.messages && chat.messages.length > 0) {
-        console.log('找到对话, 标题:', chat.title, '消息数:', chat.messages.length);
-        
-        const messages = chat.messages.map(msg => ({
-          ...msg,
-          type: msg.type === 'assistant' ? 'counselor' : msg.type
-        }));
 
-        this.setData({
-          messages: messages,
-          currentChatId: chatId
-        }, () => {
-          // 隐藏加载中提示
-          wx.hideLoading();
-          
-          console.log('对话加载完成，消息数量:', messagesWithAvatar.length);
-          
-          // 滚动到最新消息
-          if (messagesWithAvatar.length > 0) {
-            const lastMsg = messagesWithAvatar[messagesWithAvatar.length - 1];
-            this.setData({
-              scrollToMessage: `msg-${lastMsg.id}`
-            });
-          }
-          
-          // 显示成功提示
-          wx.showToast({
-            title: '历史对话已加载',
-            icon: 'success',
-            duration: 1500
-          });
-        });
-      } else {
-        // 隐藏加载中提示
-        wx.hideLoading();
-        
-        console.warn('对话不存在或为空，chatId:', chatId);
-        wx.showToast({
-          title: '对话不存在',
-          icon: 'error'
-        });
-        this.initMessages();
+    const counselorId = this.data.counselor && this.data.counselor.id
+    let chat = chatStorage.getSession(counselorId, chatId)
+
+    // 兼容旧版 chats 存储
+    if (!chat) {
+      const legacyChats = wx.getStorageSync('chats') || {}
+      chat = legacyChats[chatId] || null
+    }
+
+    if (chat && Array.isArray(chat.messages) && chat.messages.length > 0) {
+      const messages = chat.messages.map(msg => ({
+        ...msg,
+        type: msg.type === 'assistant' ? 'counselor' : msg.type
+      }))
+      const lastMsg = messages[messages.length - 1]
+
+      this.setData({
+        messages,
+        currentChatId: chatId,
+        currentChatTitle: chat.title || '',
+        latestImageUrl: chat.latestImageUrl || '',
+        scrollToMessage: lastMsg ? `msg-${lastMsg.id}` : ''
+      })
+      return
+    }
+
+    this.initMessages()
+  },
+
+  // 立即同步保存当前对话到本地存储（不依赖云数据库）
+  saveChat(options = {}) {
+    const { messages, counselor, latestImageUrl } = this.data
+    const counselorId = counselor && counselor.id
+    if (!counselorId || !Array.isArray(messages) || messages.length === 0) {
+      return ''
+    }
+
+    const chatId = this.data.currentChatId || chatStorage.createSessionId()
+    const existing = chatStorage.getSession(counselorId, chatId)
+    const firstUserMessage = messages.find(msg => msg.type === 'user')
+    const fallbackTitle = firstUserMessage
+      ? firstUserMessage.content.slice(0, 15) + (firstUserMessage.content.length > 15 ? '...' : '')
+      : '新对话'
+    const title = (existing && existing.title) || this.data.currentChatTitle || fallbackTitle
+    const hasAiTitle = Boolean((existing && existing.hasAiTitle) || options.hasAiTitle)
+
+    chatStorage.saveSession(counselorId, {
+      id: chatId,
+      counselorId,
+      title,
+      hasAiTitle,
+      messages,
+      latestImageUrl: latestImageUrl || (existing && existing.latestImageUrl) || '',
+      lastUpdate: Date.now()
+    })
+
+    this.setData({
+      currentChatId: chatId,
+      currentChatTitle: title
+    })
+    this.refreshSessions(counselorId)
+
+    // 新会话达到2条消息后，在后台异步生成一次简洁标题，不阻塞本地保存
+    if (!hasAiTitle && messages.length >= 2 && options.generateTitle !== false) {
+      this.updateChatTitleAsync(counselorId, chatId, messages)
+    }
+
+    return chatId
+  },
+
+  // 异步更新会话标题
+  async updateChatTitleAsync(counselorId, chatId, messages) {
+    try {
+      const aiTitle = await this.generateChatTitle(messages)
+      if (!aiTitle) return
+      const existing = chatStorage.getSession(counselorId, chatId)
+      if (!existing) return
+      chatStorage.saveSession(counselorId, {
+        ...existing,
+        title: aiTitle,
+        hasAiTitle: true,
+        lastUpdate: existing.lastUpdate
+      })
+      if (this.data.currentChatId === chatId) {
+        this.setData({ currentChatTitle: aiTitle })
       }
-    } catch (error) {
-      // 隐藏加载中提示
-      wx.hideLoading();
-      
-      console.error('加载对话失败:', error);
-      
-      // 如果云数据库加载失败，尝试从本地加载
-      try {
-        const chats = wx.getStorageSync('chats') || {};
-        const chat = chats[chatId];
-        
-        if (chat && chat.messages && chat.messages.length > 0) {
-          const messagesWithAvatar = chat.messages.map(msg => ({
-            ...msg,
-            avatar: msg.type === 'user' ? '/images/user-avatar.png' : '/images/ai-avatar.png'
-          }));
-          
-          this.setData({
-            messages: messagesWithAvatar,
-            currentChatId: chatId
-          });
-          
-          wx.showToast({
-            title: '历史对话已加载',
-            icon: 'success',
-            duration: 1500
-          });
-        } else {
-          wx.showToast({
-            title: '加载对话失败',
-            icon: 'error'
-          });
-          this.initMessages();
-        }
-      } catch (localError) {
-        wx.showToast({
-          title: '加载对话失败',
-          icon: 'error'
-        });
-        this.initMessages();
-      }
+      this.refreshSessions(counselorId)
+    } catch (e) {
+      console.warn('异步更新会话标题失败:', e)
     }
   },
 
-  // 保存对话
-  async saveChat() {
-    console.log('开始保存对话...');
-    
-    try {
-      // 确保云环境已初始化
-      if (!wx.cloud) {
-        console.error('云开发未启用');
-        throw new Error('云开发未启用');
-      }
-      
-      // 检查并初始化云环境
-      try {
-        await wx.cloud.init({
-          env: 'cloud1-1gjz5ckoe28a6c4a',
-          traceUser: true
-        });
-        console.log('云环境初始化检查完成');
-      } catch (initError) {
-        console.log('云环境可能已初始化:', initError.message);
-      }
-      
-      const { currentChatId, messages, userInfo } = this.data
-      console.log('当前对话数据:', {
-        currentChatId,
-        messagesCount: messages.length,
-        userInfo: userInfo
-      });
-      
-      const db = wx.cloud.database()
-      const storedUserInfo = wx.getStorageSync('userInfo') || {}
-      const openid = userInfo?.openid || storedUserInfo.openid || ''
-      
-      console.log('获取到的openid:', openid);
-      
-      if (!openid) {
-        console.warn('警告: openid为空，可能影响数据保存');
-      }
-      
-      // 如果没有对话ID，创建新的
-      const chatId = currentChatId || `chat_${Date.now()}`
-      console.log('使用的chatId:', chatId);
-      
-      const chatTitle = await this.generateChatTitle(messages);
-      console.log('生成的对话标题:', chatTitle);
-      
-      const chatData = {
-        id: chatId,
-        messages: messages,
-        lastUpdate: Date.now(),
-        title: chatTitle,
-        openid: openid
-      }
-      
-      console.log('准备保存的对话数据:', {
-        id: chatData.id,
-        messagesCount: chatData.messages.length,
-        title: chatData.title,
-        openid: chatData.openid,
-        lastUpdate: new Date(chatData.lastUpdate).toLocaleString()
-      });
-      
-      // 保存到云数据库
-      if (currentChatId) {
-        console.log('更新现有对话到云数据库...');
-        const updateResult = await db.collection('History').where({
-          id: chatId,
-          openid: chatData.openid
-        }).update({
-          data: {
-            messages: messages,
-            lastUpdate: Date.now(),
-            title: chatData.title
-          }
-        })
-        console.log('云数据库更新结果:', updateResult);
-      } else {
-        console.log('创建新对话到云数据库...');
-        const addResult = await db.collection('History').add({
-          data: chatData
-        })
-        console.log('云数据库添加结果:', addResult);
-      }
-      
-      // 同时保存到本地存储（兼容性）
-      console.log('保存到本地存储...');
-      const chats = wx.getStorageSync('chats') || {}
-      chats[chatId] = chatData
-      wx.setStorageSync('chats', chats)
-      console.log('本地存储保存成功');
-      
-      this.setData({ currentChatId: chatId })
-      console.log('对话保存完成，chatId:', chatId);
-      
-    } catch (error) {
-      console.error('保存对话到云数据库失败:', error);
-      console.error('错误详情:', {
-        message: error.message,
-        errCode: error.errCode,
-        errMsg: error.errMsg
-      });
-      
-      // 如果云数据库保存失败，至少保存到本地
-      try {
-        console.log('尝试仅保存到本地存储...');
-        const { currentChatId, messages } = this.data
-        const chats = wx.getStorageSync('chats') || {}
-        const chatId = currentChatId || `chat_${Date.now()}`
-        
-        chats[chatId] = {
-          id: chatId,
-          messages: messages,
-          lastUpdate: Date.now(),
-          title: await this.generateChatTitle(messages)
-        }
-        
-        wx.setStorageSync('chats', chats)
-        this.setData({ currentChatId: chatId })
-        console.log('本地存储保存成功（备用方案）');
-        
-      } catch (localError) {
-        console.error('本地保存也失败:', localError)
-      }
+  // 打开/关闭会话列表抽屉
+  onOpenSessions() {
+    this.refreshSessions(this.data.counselor && this.data.counselor.id)
+    this.setData({ showSessionDrawer: true })
+  },
+
+  onCloseSessions() {
+    this.setData({ showSessionDrawer: false })
+  },
+
+  // 阻止抽屉内部点击冒泡关闭
+  noop() {},
+
+  // 切换会话
+  onSelectSession(e) {
+    const { id } = e.currentTarget.dataset
+    if (!id) return
+    if (id === this.data.currentChatId) {
+      this.setData({ showSessionDrawer: false })
+      return
     }
+    this.setData({ showSessionDrawer: false })
+    this.loadChat(id)
+  },
+
+  // 新建会话（保留当前旧会话在列表中）
+  onNewSession() {
+    if (this.data.messages.length > 0) {
+      this.saveChat({ generateTitle: false })
+    }
+    this.initMessages()
+    this.setData({ showSessionDrawer: false })
+    wx.showToast({
+      title: '已新建会话',
+      icon: 'success',
+      duration: 1200
+    })
+  },
+
+  // 删除会话
+  onDeleteSession(e) {
+    const { id } = e.currentTarget.dataset
+    const counselorId = this.data.counselor && this.data.counselor.id
+    if (!id || !counselorId) return
+
+    wx.showModal({
+      title: '删除会话',
+      content: '确定删除这条聊天会话吗？删除后无法恢复。',
+      confirmColor: '#e53935',
+      success: (res) => {
+        if (!res.confirm) return
+        const remaining = chatStorage.deleteSession(counselorId, id)
+        this.refreshSessions(counselorId)
+        if (this.data.currentChatId === id) {
+          if (remaining.length > 0) {
+            this.loadChat(remaining[0].id)
+          } else {
+            this.initMessages()
+          }
+        }
+        wx.showToast({
+          title: '已删除',
+          icon: 'success',
+          duration: 1200
+        })
+      }
+    })
   },
 
   // 生成对话标题
@@ -343,14 +285,12 @@ Page({
       
       if (result && result.choices && result.choices[0] && result.choices[0].message) {
         const aiTitle = result.choices[0].message.content.trim()
-        // 确保标题不超过15个字
         return aiTitle.slice(0, 15)
       }
     } catch (error) {
       console.error('AI生成标题失败:', error)
     }
     
-    // 如果AI生成失败，使用默认规则
     const firstUserMessage = messages.find(msg => msg.type === 'user')
     if (firstUserMessage) {
       return firstUserMessage.content.slice(0, 15) + (firstUserMessage.content.length > 15 ? '...' : '')
@@ -358,18 +298,9 @@ Page({
     return '新对话'
   },
 
-  // 新建对话
+  // 新建对话（底部按钮）
   onNewChat() {
-    wx.showModal({
-      title: '新建对话',
-      content: '确定要开始新的对话吗？当前对话将被保存。',
-      success: (res) => {
-        if (res.confirm) {
-          this.saveChat() // 保存当前对话
-          this.initMessages() // 初始化新对话
-        }
-      }
-    })
+    this.onNewSession()
   },
 
   // 切换图像生成开关
@@ -386,26 +317,9 @@ Page({
     })
   },
 
-  // 重新开始对话
+  // 开启新会话（原「重聊」按钮，保留旧会话记录）
   onRestartTap() {
-    wx.showModal({
-      title: '重新开始',
-      content: '确定要重新开始对话吗？当前对话内容将被清空。',
-      success: (res) => {
-        if (res.confirm) {
-          this.setData({
-            messages: [],
-            inputValue: '',
-            currentChatId: '',
-            latestImageUrl: ''
-          })
-          wx.showToast({
-            title: '对话已重置',
-            icon: 'success'
-          })
-        }
-      }
-    })
+    this.onNewSession()
   },
 
   // 生成与对话相关的图像
@@ -436,6 +350,7 @@ Page({
           latestImageUrl: generateResult.imageUrl,
           isGeneratingImage: false 
         })
+        this.saveChat({ generateTitle: false })
         wx.showToast({
           title: '图像生成成功',
           icon: 'success'
@@ -669,6 +584,8 @@ AI回复：${aiResponse}
       isSendDisabled: true,
       scrollToMessage: `msg-${userMessage.id}`
     })
+    // 用户消息先落盘，防止中途退出丢失
+    this.saveChat({ generateTitle: false })
 
     // 显示加载状态
     this.setData({ isLoading: true })
@@ -680,7 +597,7 @@ AI回复：${aiResponse}
       // 处理AI回复
       await this.handleAIResponse(response, inputValue)
       
-      // 保存对话
+      // 立即保存AI回复到本地
       this.saveChat()
     } catch (error) {
       console.error('API调用失败：', error)
@@ -769,9 +686,9 @@ AI回复：${aiResponse}
     // 添加AI回复到消息列表
     const aiMessage = {
       id: (Date.now() + 1).toString(),
-      type: 'assistant',
+      type: 'counselor',
       content: response.content,
-      avatar: '/images/ai-avatar.png'
+      avatar: this.data.counselor.avatar || '/images/ai-avatar.png'
     }
 
     this.setData({

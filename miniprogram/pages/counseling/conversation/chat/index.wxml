@@ -5,7 +5,10 @@
     <view class="back-btn" bindtap="onNavigateBack">
       <t-icon name="chevron-left" size="28px" color="#fff"/>
     </view>
-    <image class="header-bg" src="/images/chat-header-bg.png" mode="widthFix"></image>
+    <view class="session-btn" bindtap="onOpenSessions">
+      <t-icon name="chat" size="18px" color="#fff"/>
+      <text class="session-btn-text">会话{{sessions.length > 0 ? '(' + sessions.length + ')' : ''}}</text>
+    </view>
     <view class="counselor-info">
       <image class="counselor-avatar" src="{{counselor.avatar}}" mode="aspectFill"></image>
       <view class="counselor-name">{{counselor.name}}</view>
@@ -33,7 +36,7 @@
   <!-- 3. 聊天消息区域 -->
   <scroll-view class="messages-container" scroll-y scroll-into-view="{{scrollToMessage}}">
     <block wx:for="{{messages}}" wx:key="id">
-      <view id="{{item.id}}" class="message-row {{item.type === 'user' ? 'user' : 'counselor'}}">
+      <view id="msg-{{item.id}}" class="message-row {{item.type === 'user' ? 'user' : 'counselor'}}">
         <!-- AI角色头像 -->
         <image 
           wx:if="{{item.type === 'counselor'}}" 
@@ -59,7 +62,7 @@
 
   <!-- 4. 输入和操作区 -->
   <view class="input-area">
-    <view class="action-btn" bindtap="onRestartTap">重聊</view>
+    <view class="action-btn" bindtap="onRestartTap">新聊</view>
     <view class="action-btn {{imageGenerationEnabled ? 'active' : ''}}" bindtap="onToggleImageGeneration">
       <t-icon name="{{imageGenerationEnabled ? 'image' : 'image-off'}}" size="20px" />
       {{imageGenerationEnabled ? '图片开' : '图片关'}}
@@ -73,5 +76,38 @@
       bindconfirm="onSend"
     />
     <button class="send-btn" bindtap="onSend" disabled="{{isSendDisabled}}">发送</button>
+  </view>
+
+  <!-- 5. 当前角色的会话列表抽屉 -->
+  <view wx:if="{{showSessionDrawer}}" class="session-drawer-mask" bindtap="onCloseSessions">
+    <view class="session-drawer" catchtap="noop">
+      <view class="session-drawer-header">
+        <text class="session-drawer-title">与「{{counselor.name}}」的会话</text>
+        <view class="session-drawer-close" bindtap="onCloseSessions">关闭</view>
+      </view>
+      <view class="new-session-btn" bindtap="onNewSession">+ 新建会话</view>
+      <scroll-view class="session-list" scroll-y>
+        <view wx:if="{{sessions.length === 0}}" class="session-empty">
+          还没有保存的会话，发一条消息就会自动保存哦
+        </view>
+        <block wx:for="{{sessions}}" wx:key="id">
+          <view 
+            class="session-item {{item.id === currentChatId ? 'active' : ''}}" 
+            bindtap="onSelectSession" 
+            data-id="{{item.id}}"
+          >
+            <view class="session-item-main">
+              <view class="session-item-top">
+                <text class="session-item-title">{{item.title || '新对话'}}</text>
+                <text class="session-item-time">{{item.timeText}}</text>
+              </view>
+              <view class="session-item-preview">{{item.preview}}</view>
+              <view class="session-item-meta">{{item.messageCount}} 条消息{{item.id === currentChatId ? ' · 当前会话' : ''}}</view>
+            </view>
+            <view class="session-delete-btn" catchtap="onDeleteSession" data-id="{{item.id}}">删除</view>
+          </view>
+        </block>
+      </scroll-view>
+    </view>
   </view>
 </view>

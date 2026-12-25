@@ -1,3 +1,5 @@
+const chatStorage = require('../../../utils/chatStorage')
+
 Page({
   /**
    * 页面的初始数据
@@ -39,14 +41,33 @@ Page({
     ]
   },
 
+  onShow() {
+    this.refreshSessionCounts()
+  },
+
+  refreshSessionCounts() {
+    const counselorList = this.data.counselorList.map(item => {
+      const sessions = chatStorage.getSessions(item.id)
+      return {
+        ...item,
+        sessionCount: sessions.length
+      }
+    })
+    this.setData({ counselorList })
+  },
+
   /**
    * 当用户点击一个咨询师卡片时触发
    */
   onCounselorTap(e) {
     const { counselor } = e.currentTarget.dataset;
-    // 将选择的咨询师信息转换为JSON字符串，通过URL参数传递给聊天页面
+    const { sessionCount, ...cleanCounselor } = counselor;
+    const sessions = chatStorage.getSessions(cleanCounselor.id);
+    const latestChatId = sessions.length > 0 ? sessions[0].id : '';
+    const chatIdQuery = latestChatId ? `&chatId=${encodeURIComponent(latestChatId)}` : '';
+    // 将选择的咨询师信息转换为JSON字符串，默认续聊最近一次会话
     wx.navigateTo({
-      url: `/pages/counseling/conversation/chat/index?counselor=${JSON.stringify(counselor)}`
+      url: `/pages/counseling/conversation/chat/index?counselor=${encodeURIComponent(JSON.stringify(cleanCounselor))}${chatIdQuery}`
     });
   },
 
